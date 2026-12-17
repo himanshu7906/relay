@@ -31,6 +31,8 @@
     <button type="button" id="project-command" class="project-command" data-command="palette" aria-label="Open command palette">
       <span aria-hidden="true">⌕</span><span id="project">Opening workspace</span><kbd>Ctrl+Shift+P</kbd>
     </button>
+    <label for="appearance" class="sr-only">Appearance</label>
+    <select id="appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
     <span id="connection" class="connection">Connecting</span>
   </header>
   <p id="error" class="error" role="alert" hidden></p>
@@ -38,12 +40,12 @@
     <nav class="activity" aria-label="Workbench views">
       <button type="button" data-view="workspace" title="Workspace" aria-label="Workspace"><span class="rail-icon" aria-hidden="true">▤</span></button>
       <button type="button" data-view="files" title="Files" aria-label="Files"><span class="rail-icon" aria-hidden="true">▱</span></button>
+      <button type="button" data-view="git" title="Source Control" aria-label="Source Control"><span class="rail-icon" aria-hidden="true">⑂</span></button>
       <details class="menu side-menu" id="more-menu">
         <summary title="More views" aria-label="More views"><span class="rail-icon" aria-hidden="true">⋯</span></summary>
         <div class="menu-items">
           <button type="button" data-view="agents">Agents</button>
           <button type="button" data-view="memory">Project Memory</button>
-          <button type="button" data-view="git">Source Control</button>
         </div>
       </details>
     </nav>

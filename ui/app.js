@@ -1,4 +1,21 @@
 const byId = (id) => document.getElementById(id);
+const appearance = byId('appearance');
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+let themePreference = 'system';
+try { themePreference = localStorage.getItem('relay-appearance') || 'system'; } catch {}
+if (!['system', 'light', 'dark'].includes(themePreference)) themePreference = 'system';
+function applyAppearance() {
+  document.documentElement.dataset.theme = themePreference === 'system'
+    ? (systemTheme.matches ? 'dark' : 'light') : themePreference;
+  appearance.value = themePreference;
+}
+appearance.addEventListener('change', () => {
+  themePreference = appearance.value;
+  try { localStorage.setItem('relay-appearance', themePreference); } catch {}
+  applyAppearance();
+});
+systemTheme.addEventListener('change', applyAppearance);
+applyAppearance();
 const initialFile = new URLSearchParams(location.search).get('file');
 const incoming = location.hash.slice(1);
 if (/^[a-f0-9]{64}$/.test(incoming)) {
@@ -748,7 +765,7 @@ function openView(name, focus = false) {
     if (control.dataset.view === name) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
-  byId('more-menu').toggleAttribute('data-active', ['agents', 'memory', 'git'].includes(name));
+  byId('more-menu').toggleAttribute('data-active', ['agents', 'memory'].includes(name));
   if (focus) {
     const heading = document.querySelector(`[data-panel="${name}"] h1`);
     heading.tabIndex = -1;
