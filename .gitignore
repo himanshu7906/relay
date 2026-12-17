@@ -1,0 +1,9 @@
+/target/
+/gen/schemas/
+/.relay/
+/.aicontext/
+.env
+.env.*
+/*.exe
+/*.zip
+*.pem

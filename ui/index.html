@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relay</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true">R</span>Relay</a>
+    <nav id="menus" aria-label="Workbench menus">
+      <details class="menu"><summary>File</summary><div class="menu-items">
+        <button type="button" data-command="open" data-native>Open Folder <kbd>Ctrl+O</kbd></button>
+        <button type="button" data-command="open-file" data-native>Open File <kbd>Ctrl+Shift+O</kbd></button>
+        <button type="button" data-command="new">New session <kbd>Ctrl+N</kbd></button>
+        <button type="button" data-command="reopen">Reopen closed session <kbd>Ctrl+Shift+T</kbd></button>
+        <button type="button" data-command="save">Save current file <kbd>Ctrl+S</kbd></button>
+      </div></details>
+      <details class="menu"><summary>View</summary><div class="menu-items">
+        <button type="button" data-view="workspace">Workspace</button>
+        <button type="button" data-view="files">Files</button>
+        <button type="button" data-command="palette">Command palette <kbd>Ctrl+Shift+P</kbd></button>
+      </div></details>
+      <details class="menu"><summary>Agents</summary><div class="menu-items">
+        <button type="button" data-command="run">Run task <kbd>Ctrl+Enter</kbd></button>
+        <button type="button" data-command="stop">Stop agent</button>
+      </div></details>
+    </nav>
+    <button type="button" id="project-command" class="project-command" data-command="palette" aria-label="Open command palette">
+      <span aria-hidden="true">⌕</span><span id="project">Opening workspace</span><kbd>Ctrl+Shift+P</kbd>
+    </button>
+    <span id="connection" class="connection">Connecting</span>
+  </header>
+  <p id="error" class="error" role="alert" hidden></p>
+  <main id="main" class="layout" tabindex="-1" hidden>
+    <nav class="activity" aria-label="Workbench views">
+      <button type="button" data-view="workspace" title="Workspace" aria-label="Workspace"><span class="rail-icon" aria-hidden="true">▤</span></button>
+      <button type="button" data-view="files" title="Files" aria-label="Files"><span class="rail-icon" aria-hidden="true">▱</span></button>
+      <details class="menu side-menu" id="more-menu">
+        <summary title="More views" aria-label="More views"><span class="rail-icon" aria-hidden="true">⋯</span></summary>
+        <div class="menu-items">
+          <button type="button" data-view="agents">Agents</button>
+          <button type="button" data-view="memory">Project Memory</button>
+          <button type="button" data-view="git">Source Control</button>
+        </div>
+      </details>
+    </nav>
+    <aside class="sidebar" aria-label="Workspace sidebar">
+      <section id="sidebar-files" aria-labelledby="explorer-title">
+        <header class="explorer-head">
+          <div class="sidebar-section"><h2 id="explorer-title">Explorer</h2><div class="explorer-actions"><button type="button" data-command="refresh-files" aria-label="Refresh project tree" title="Refresh project tree">↻</button><button id="explorer-menu" type="button" aria-label="Explorer actions" aria-haspopup="menu" title="Explorer actions">⋯</button></div></div>
+          <div class="sidebar-project"><span aria-hidden="true">▱</span><strong id="sidebar-project">Project</strong></div>
+          <label class="sr-only" for="file-filter">Filter project files</label>
+          <input id="file-filter" type="search" placeholder="Filter by path" autocomplete="off">
+          <p id="files-status" class="helper" role="status"></p>
+        </header>
+        <ul id="file-list" aria-labelledby="sidebar-project"></ul>
+        <p id="tree-feedback" class="helper" role="status" hidden></p>
+      </section>
+    </aside>
+    <div class="editor">
+      <div class="session-strip">
+        <div id="session-tabs" class="tab-strip" role="tablist" aria-label="Task sessions"></div>
+        <button class="session-add" type="button" data-command="new" title="New session (Ctrl+N)" aria-label="New session">+</button>
+        <button class="session-add" type="button" data-command="reopen" title="Reopen closed session (Ctrl+Shift+T)" aria-label="Reopen closed session">↶</button>
+      </div>
+      <section id="workspace-panel" class="pane work" data-panel="workspace" role="tabpanel" aria-labelledby="work-title">
+        <div class="panel-title"><div><h1 id="work-title">Task workspace</h1><p id="work-subtitle"></p></div><button type="button" data-view="agents" id="run-owner">Providers</button></div>
+        <div class="timeline">
+          <details id="past-turns" class="disclosure turns" hidden><summary>Earlier turns <span id="turn-count"></span></summary><div id="turn-list"></div></details>
+          <div class="run-line"><span id="run-indicator" aria-hidden="true" hidden></span><p id="run-status" class="status" role="status">Ready</p><span id="run-elapsed" class="mono"></span></div>
+          <ol id="attempts" class="attempts" aria-label="Provider attempts"></ol>
+          <section id="activity-panel" class="activity-panel" aria-labelledby="activity-title" hidden>
+            <div class="activity-head"><h2 id="activity-title">Run activity</h2><p id="activity-latest" aria-live="polite"></p></div>
+            <ol id="activity-events"></ol>
+          </section>
+          <p id="detail" class="detail" hidden></p>
+          <pre id="response" class="response" hidden></pre>
+          <div id="empty" class="empty">
+            <div class="empty-mark" aria-hidden="true">›_</div>
+            <h2>Start a task</h2>
+            <p>Choose an agent, describe the work, and follow its progress here.</p>
+            <div class="empty-actions"><button type="button" data-view="agents">Configure providers</button><button type="button" data-view="memory">Review project memory</button></div>
+          </div>
+        </div>
+        <form id="task-form" class="composer">
+          <label for="task">Task</label>
+          <textarea id="task" maxlength="8000" rows="4" required placeholder="Describe what to build or where to pick up…"></textarea>
+          <div class="actions"><span id="target"></span><button id="stop" type="button" hidden>Stop</button><button id="run" class="primary" type="submit">Run task <kbd>Ctrl+Enter</kbd></button></div>
+        </form>
+      </section>
+      <section class="pane file-pane" data-panel="files" hidden aria-labelledby="files-title">
+        <div class="file-toolbar">
+          <div class="file-heading"><h1 id="files-title">File editor</h1><p id="preview-path" class="mono">Choose a file in Explorer.</p></div>
+          <div class="file-actions">
+            <button id="reload-file" type="button" disabled>Reload</button>
+            <button id="save-file" type="button" disabled>Save <kbd>Ctrl+S</kbd></button>
+          </div>
+        </div>
+        <div id="code-editor" class="code-editor" hidden>
+          <div id="code-gutter" class="code-gutter" aria-hidden="true"><pre id="line-numbers"></pre></div>
+          <label for="file-text" class="sr-only">File contents</label>
+          <textarea id="file-text" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        </div>
+        <div class="file-statusbar">
+          <p id="preview-status" role="status"></p>
+          <p id="cursor-position" class="mono"></p>
+        </div>
+      </section>
+      <section class="pane" data-panel="memory" hidden aria-labelledby="context-title">
+        <div class="panel-title"><div><h1 id="context-title">Project memory</h1><p id="memory-status" role="status"></p></div><span class="pill">.relay/</span></div>
+        <div class="memory-editor">
+          <label for="note">Context file</label>
+          <select id="note"><optgroup label="Project ledger"><option>STATE.md</option><option>TASKS.md</option><option>DECISIONS.md</option><option value="JOURNAL.md">Recent checkpoints</option><option value="RELAY.md">Latest checkpoint</option></optgroup><optgroup label="Across projects"><option value="GLOBAL.md">IDE global memory</option></optgroup></select>
+          <p id="global-help" class="helper" hidden>Save preferences you want agents to use across Relay projects. Relevant excerpts can be sent to your selected agent.</p>
+          <label class="sr-only" for="note-text">Markdown contents</label>
+          <textarea id="note-text" spellcheck="false" rows="12"></textarea>
+          <div class="note-actions"><div id="note-status" role="status"></div><button id="reload" type="button">Reload</button><button id="save" class="primary" type="button" disabled>Save</button></div>
+        </div>
+        <details class="disclosure">
+          <summary>Checkpoint archive <span id="memory-count" class="mono"></span></summary>
+          <form id="archive-form" class="archive-form"><label for="archive-query">Search archived checkpoints on this branch</label><div class="field-row"><input id="archive-query" type="search" maxlength="250" required placeholder="A task, file, or symbol"><button type="submit">Search</button></div></form>
+          <div id="archive-results"></div>
+        </details>
+      </section>
+      <section class="pane" data-panel="git" hidden aria-labelledby="git-title">
+        <div class="panel-title"><div><h1 id="git-title">Source control</h1><p>Current Git working tree</p></div><span id="git-count" class="pill"></span></div>
+        <p id="git-notice" class="helper" role="status" hidden></p>
+        <pre id="git" class="file-preview" tabindex="0"></pre>
+      </section>
+      <section class="pane" data-panel="agents" hidden aria-labelledby="queue-title">
+        <div class="panel-title"><div><h1 id="queue-title">Agents</h1><p id="agent-count" role="status"></p></div><button id="scan-agents" type="button">Scan again</button></div>
+        <ol id="agents" aria-label="Agent run order"></ol>
+        <details id="other-agents" class="disclosure" hidden>
+          <summary>Other agents</summary>
+          <ol id="undetected-agents" aria-label="Agents that need setup"></ol>
+        </details>
+        <div class="settings-block">
+          <label class="fallback"><input id="fallback" type="checkbox"> Try the next agent on usage limits</label>
+          <p class="helper">Relay checks the current agent’s account list first.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer class="statusbar"><span id="branch"></span><span id="fallback-status"></span></footer>
+  <div id="tree-menu" role="menu" aria-label="Explorer actions" hidden></div>
+  <dialog id="models-dialog" aria-labelledby="models-title">
+    <form id="models-form">
+      <h2 id="models-title">Choose a model</h2>
+      <p id="models-status" class="helper" role="status"></p>
+      <label class="sr-only" for="models-list">Available models</label>
+      <select id="models-list" size="7" hidden></select>
+      <div class="note-actions"><button id="models-reload" type="button">Refresh list</button><button id="models-close" type="button">Close</button><button id="models-apply" class="primary" type="submit" disabled>Use model</button></div>
+    </form>
+  </dialog>
+  <dialog id="remove-account-dialog" aria-labelledby="remove-account-title" aria-describedby="remove-account-detail">
+    <form id="remove-account-form">
+      <h2 id="remove-account-title">Remove account</h2>
+      <p id="remove-account-detail" class="helper"></p>
+      <p id="remove-account-error" class="helper" role="alert"></p>
+      <div class="note-actions"><button id="remove-account-cancel" type="button">Cancel</button><button id="remove-account-submit" class="primary" type="submit">Remove from Relay</button></div>
+    </form>
+  </dialog>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form">
+      <h2 id="account-title">Add account profile</h2>
+      <p id="account-intro" class="helper"></p>
+      <label for="account-name">Account nickname</label>
+      <input id="account-name" type="text" required maxlength="30" pattern="[a-z0-9][a-z0-9\-]{0,29}" autocomplete="off" placeholder="work-account">
+      <p class="helper">Use lowercase letters, digits, and hyphens.</p>
+      <p id="account-error" class="helper" role="alert"></p>
+      <div class="note-actions"><button id="account-cancel" type="button">Cancel</button><button id="account-submit" class="primary" type="submit">Create profile</button></div>
+    </form>
+  </dialog>
+  <dialog id="tree-dialog" aria-labelledby="tree-title" aria-describedby="tree-detail">
+    <form id="tree-form">
+      <h2 id="tree-title"></h2>
+      <p id="tree-detail" class="mono"></p>
+      <div id="tree-name-field"><label for="tree-name">Name</label><input id="tree-name" type="text" autocomplete="off" maxlength="255"></div>
+      <p id="tree-error" class="helper" role="alert"></p>
+      <div class="note-actions"><button id="tree-cancel" type="button">Cancel</button><button id="tree-submit" class="primary" type="submit"></button></div>
+    </form>
+  </dialog>
+  <dialog id="palette" aria-labelledby="palette-title">
+    <div class="palette-title"><h2 id="palette-title">Command palette</h2><button type="button" data-command="close-palette" aria-label="Close command palette">Esc</button></div>
+    <label class="sr-only" for="palette-search">Search commands</label>
+    <input id="palette-search" type="search" placeholder="Type a command" autocomplete="off">
+    <ul id="palette-results"></ul>
+  </dialog>
+</body>
+</html>
