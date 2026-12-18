@@ -36,6 +36,13 @@
     <span id="connection" class="connection">Connecting</span>
   </header>
   <p id="error" class="error" role="alert" hidden></p>
+  <section id="welcome" class="welcome" aria-labelledby="welcome-title" hidden>
+    <div class="welcome-content">
+      <h1 id="welcome-title">Welcome to Relay</h1>
+      <p>Open a folder or file to start working.</p>
+      <div class="welcome-actions"><button type="button" class="primary" data-command="open">Open Folder</button><button type="button" data-command="open-file">Open File</button></div>
+    </div>
+  </section>
   <main id="main" class="layout" tabindex="-1" hidden>
     <nav class="activity" aria-label="Workbench views">
       <button type="button" data-view="workspace" title="Workspace" aria-label="Workspace"><span class="rail-icon" aria-hidden="true">▤</span></button>
@@ -46,6 +53,8 @@
         <div class="menu-items">
           <button type="button" data-view="agents">Agents</button>
           <button type="button" data-view="memory">Project Memory</button>
+          <button type="button" data-view="history">Chat History</button>
+          <button type="button" data-view="skills">Skills</button>
         </div>
       </details>
     </nav>
@@ -67,19 +76,23 @@
         <div id="session-tabs" class="tab-strip" role="tablist" aria-label="Task sessions"></div>
         <button class="session-add" type="button" data-command="new" title="New session (Ctrl+N)" aria-label="New session">+</button>
         <button class="session-add" type="button" data-command="reopen" title="Reopen closed session (Ctrl+Shift+T)" aria-label="Reopen closed session">↶</button>
+        <button class="session-add" type="button" data-view="history" title="Search chat history" aria-label="Search chat history">⌕</button>
       </div>
       <section id="workspace-panel" class="pane work" data-panel="workspace" role="tabpanel" aria-labelledby="work-title">
-        <div class="panel-title"><div><h1 id="work-title">Task workspace</h1><p id="work-subtitle"></p></div><button type="button" data-view="agents" id="run-owner">Providers</button></div>
+        <div class="panel-title"><div><h1 id="work-title">Agent session</h1><p id="work-subtitle"></p></div><div class="session-tools"><button type="button" data-view="memory" id="context-summary" title="Inspect project memory">Memory</button><button type="button" data-view="agents" id="run-owner">Providers</button></div></div>
         <div class="timeline">
-          <details id="past-turns" class="disclosure turns" hidden><summary>Earlier turns <span id="turn-count"></span></summary><div id="turn-list"></div></details>
+          <section id="past-turns" aria-label="Conversation history" hidden><div id="turn-list"></div></section>
+          <article id="current-prompt" class="message user-message" hidden><h2>You</h2><p id="current-task"></p></article>
           <div class="run-line"><span id="run-indicator" aria-hidden="true" hidden></span><p id="run-status" class="status" role="status">Ready</p><span id="run-elapsed" class="mono"></span></div>
+          <p id="detail" class="detail" role="status" hidden></p>
           <ol id="attempts" class="attempts" aria-label="Provider attempts"></ol>
-          <section id="activity-panel" class="activity-panel" aria-labelledby="activity-title" hidden>
-            <div class="activity-head"><h2 id="activity-title">Run activity</h2><p id="activity-latest" aria-live="polite"></p></div>
+          <details id="activity-panel" class="activity-panel" hidden>
+            <summary class="activity-head"><strong>Activity</strong><span id="activity-latest" aria-live="polite"></span></summary>
             <ol id="activity-events"></ol>
-          </section>
-          <p id="detail" class="detail" hidden></p>
-          <pre id="response" class="response" hidden></pre>
+          </details>
+          <article id="agent-message" class="message agent-message" hidden><h2>Agent</h2><div id="response" class="response rendered-response"></div></article>
+          <button id="resume-task" type="button" hidden>Resume task</button>
+          <button id="review-changes" type="button" data-view="git" hidden>Review changes</button>
           <div id="empty" class="empty">
             <div class="empty-mark" aria-hidden="true">›_</div>
             <h2>Start a task</h2>
@@ -88,9 +101,13 @@
           </div>
         </div>
         <form id="task-form" class="composer">
-          <label for="task">Task</label>
-          <textarea id="task" maxlength="8000" rows="4" required placeholder="Describe what to build or where to pick up…"></textarea>
-          <div class="actions"><span id="target"></span><button id="stop" type="button" hidden>Stop</button><button id="run" class="primary" type="submit">Run task <kbd>Ctrl+Enter</kbd></button></div>
+          <label for="task" class="sr-only">Message agent</label>
+          <textarea id="task" maxlength="8000" rows="1" required placeholder="Describe the next step…"></textarea>
+          <div class="composer-toolbar">
+            <div class="composer-options"><label class="sr-only" for="quick-agent">Agent</label><select id="quick-agent" aria-label="Choose agent"></select><button id="quick-model" type="button">Model</button></div>
+            <div class="actions"><button id="stop" type="button" hidden>Stop</button><button id="run" class="primary" type="submit">Send <kbd>Ctrl+Enter</kbd></button></div>
+          </div>
+          <div class="composer-foot"><p id="target" class="helper"></p><span id="route-summary" class="helper"></span></div>
         </form>
       </section>
       <section class="pane file-pane" data-panel="files" hidden aria-labelledby="files-title">
@@ -113,6 +130,7 @@
       </section>
       <section class="pane" data-panel="memory" hidden aria-labelledby="context-title">
         <div class="panel-title"><div><h1 id="context-title">Project memory</h1><p id="memory-status" role="status"></p></div><span class="pill">.relay/</span></div>
+        <section class="memory-overview" aria-label="Memory usage"><div><span>Session history</span><strong id="memory-session-count">—</strong></div><div><span>Active checkpoints</span><strong id="memory-active-count">—</strong></div><div><span>Archived checkpoints</span><strong id="memory-archive-count">—</strong></div><div><span>Project evidence budget</span><strong>18 KB</strong></div></section>
         <div class="memory-editor">
           <label for="note">Context file</label>
           <select id="note"><optgroup label="Project ledger"><option>STATE.md</option><option>TASKS.md</option><option>DECISIONS.md</option><option value="JOURNAL.md">Recent checkpoints</option><option value="RELAY.md">Latest checkpoint</option></optgroup><optgroup label="Across projects"><option value="GLOBAL.md">IDE global memory</option></optgroup></select>
@@ -132,6 +150,29 @@
         <p id="git-notice" class="helper" role="status" hidden></p>
         <pre id="git" class="file-preview" tabindex="0"></pre>
       </section>
+      <section class="pane" data-panel="history" hidden aria-labelledby="history-title">
+        <div class="panel-title"><div><h1 id="history-title">Chat history</h1><p>Search saved conversations, including closed sessions.</p></div></div>
+        <form id="history-form" class="history-form">
+          <label for="history-session">Session</label><div class="field-row"><select id="history-session"></select><button id="history-open" type="button">Open session</button></div>
+          <label for="history-query">Search messages</label><div class="field-row"><input id="history-query" type="search" maxlength="250" placeholder="Find a prompt or response…"><button type="submit">Search</button></div>
+        </form>
+        <p id="history-status" class="helper" role="status"></p><div id="history-results"></div>
+        <button id="history-more" type="button" hidden>Load older messages</button>
+      </section>
+      <section class="pane" data-panel="skills" hidden aria-labelledby="skills-title">
+        <div class="panel-title"><div><h1 id="skills-title">Skills</h1><p>Share workflows with every enabled coding agent.</p></div><button id="skill-new" type="button">New skill</button></div>
+        <div class="skill-toolbar"><label for="skill-import">Import SKILL.md</label><input id="skill-import" type="file" accept=".md,text/markdown,text/plain"></div>
+        <p id="skills-status" class="helper" role="status"></p><div id="skills-list"></div>
+        <form id="skill-form" class="skill-form" hidden>
+          <h2 id="skill-form-title">Skill instructions</h2>
+          <div class="field-row"><label>Scope <select id="skill-scope"><option value="project">This project</option><option value="global">All projects</option></select></label><label>Name <input id="skill-name" pattern="[a-z0-9-]+" maxlength="64" required placeholder="code-review"></label></div>
+          <label for="skill-content">Instructions (Markdown)</label><textarea id="skill-content" rows="9" maxlength="32768" required spellcheck="false"></textarea>
+          <label class="fallback"><input type="checkbox" id="skill-enabled" checked> Enabled</label>
+          <label class="fallback"><input type="checkbox" id="skill-always"> Include on every task</label>
+          <p class="helper">Enabled skills are selected by relevance or by typing /skill-name. Review imported instructions before saving.</p>
+          <div class="note-actions"><button id="skill-cancel" type="button">Cancel</button><button id="skill-save" class="primary" type="submit">Save skill</button></div>
+        </form>
+      </section>
       <section class="pane" data-panel="agents" hidden aria-labelledby="queue-title">
         <div class="panel-title"><div><h1 id="queue-title">Agents</h1><p id="agent-count" role="status"></p></div><button id="scan-agents" type="button">Scan again</button></div>
         <ol id="agents" aria-label="Agent run order"></ol>
@@ -139,7 +180,8 @@
           <summary>Other agents</summary>
           <ol id="undetected-agents" aria-label="Agents that need setup"></ol>
         </details>
-        <div class="settings-block">
+        <div class="settings-block routing-settings">
+          <h2>Automatic handoff</h2><p id="routing-preview" class="helper"></p>
           <label class="fallback"><input id="fallback" type="checkbox"> Try the next agent on usage limits</label>
           <p class="helper">Relay checks the current agent’s account list first.</p>
         </div>

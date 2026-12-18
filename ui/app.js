@@ -17,6 +17,7 @@ appearance.addEventListener('change', () => {
 systemTheme.addEventListener('change', applyAppearance);
 applyAppearance();
 const initialFile = new URLSearchParams(location.search).get('file');
+const welcomeScreen = new URLSearchParams(location.search).get('welcome') === '1';
 const incoming = location.hash.slice(1);
 if (/^[a-f0-9]{64}$/.test(incoming)) {
   sessionStorage.setItem('relay-key', incoming);
@@ -51,6 +52,31 @@ let submittingSession;
 let refreshSequence = 0;
 let tabSignature = '';
 const drafts = new Map();
+const taskInput = byId('task');
+byId('resume-task').addEventListener('click', () => {
+  if (!state?.current || state.busy) return;
+  if (taskInput.value.trim() && !window.confirm('Replace the unsent draft with the interrupted task?')) return;
+  taskInput.value = state.current.task;
+  drafts.set(state.session, taskInput.value);
+  resizeTaskInput();
+  taskInput.focus();
+});
+function resizeTaskInput() {
+  if (!taskInput.clientWidth) return;
+  const previousScroll = taskInput.scrollTop;
+  taskInput.style.height = '38px';
+  const next = `${Math.max(38, taskInput.scrollHeight)}px`;
+  taskInput.style.height = next;
+  taskInput.scrollTop = taskInput.selectionEnd === taskInput.value.length
+    ? taskInput.scrollHeight : previousScroll;
+}
+let taskWidth = 0;
+new ResizeObserver(() => {
+  if (taskInput.clientWidth !== taskWidth) {
+    taskWidth = taskInput.clientWidth;
+    resizeTaskInput();
+  }
+}).observe(taskInput);
 const desktop = window.__RELAY_DESKTOP__ === true;
 
 const labels = {
@@ -105,6 +131,39 @@ function button(value, label, action, disabled = false) {
   node.disabled = disabled;
   node.addEventListener('click', action);
   return node;
+}
+
+// Render a deliberately small Markdown subset using text nodes.
+function renderResponse(container, value) {
+  if (container.dataset.source === value) return;
+  container.dataset.source = value;
+  container.replaceChildren();
+  let block = null;
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) container.append(element('p', paragraph.join('\n')));
+    paragraph = [];
+  };
+  for (const line of value.split('\n')) {
+    if (line.startsWith('```')) {
+      if (block) {
+        container.append(element('pre', block.join('\n'), 'response-code'));
+        block = null;
+      } else {
+        flush();
+        block = [];
+        const language = line.slice(3).trim();
+        if (language) container.append(element('div', language, 'code-language'));
+      }
+    } else if (block) block.push(line);
+    else if (!line.trim()) flush();
+    else if (/^#{1,6} /.test(line)) {
+      flush();
+      container.append(element('h3', line.replace(/^#+ /, '')));
+    } else paragraph.push(line);
+  }
+  flush();
+  if (block) container.append(element('pre', block.join('\n'), 'response-code'));
 }
 
 function accountRoutingControls(provider, config, blocked) {
@@ -405,22 +464,35 @@ function renderRun() {
     if (follow) list.scrollTop = list.scrollHeight;
   }
   byId('past-turns').hidden = !turns.length;
-  text('turn-count', String(turns.length));
   const previous = byId('turn-list');
   const signature = JSON.stringify(turns);
   if (previous.dataset.signature !== signature) {
     previous.dataset.signature = signature;
     previous.replaceChildren(...turns.map((turn) => {
-      const item = element('details');
-      const line = turn.task.split('\n')[0].slice(0,120);
-      item.append(element('summary', `${agentName(turn.agent)} · ${line}`), element('pre', turn.task));
-      if (turn.response) item.append(element('pre', turn.response));
+      const item = element('div', '', 'history-turn');
+      const prompt = element('article', '', 'message user-message');
+      prompt.append(element('h2', 'You'), element('p', turn.task));
+      item.append(prompt);
+      const answer = element('article', '', 'message agent-message');
+      answer.append(element('h2', agentName(turn.agent)));
+      if (turn.response) {
+        const body = element('div', '', 'response rendered-response');
+        renderResponse(body, turn.response);
+        answer.append(body);
+      }
+      if (turn.detail) answer.append(element('p', turn.detail, 'detail'));
+      if (!turn.response && !turn.detail) answer.append(element('p', labels[turn.status] || turn.status, 'helper'));
+      item.append(answer);
       return item;
     }));
   }
 }
 
 function render() {
+  const timeline = byId('workspace-panel').querySelector('.timeline');
+  const follow = timeline.dataset.session !== String(state.session) ||
+    timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48;
+  timeline.dataset.session = String(state.session);
   const { config, current, busy, git, memory } = state;
   const selected = state.providers.find((provider) => provider.id === config.selected);
   text('project', state.project);
@@ -437,9 +509,13 @@ function render() {
     current?.model ? `Model · ${current.model}` : 'Run and resume work across providers.');
   text('detail', current?.detail || '');
   byId('detail').hidden = !current?.detail;
+  text('current-task', current?.task || '');
+  byId('current-prompt').hidden = !current?.task;
   byId('empty').hidden = Boolean(current) || submitting;
-  text('response', current?.response || '');
-  byId('response').hidden = !current?.response;
+  renderResponse(byId('response'), current?.response || '');
+  byId('resume-task').hidden = busy || !['interrupted', 'limited', 'stopped', 'failed'].includes(current?.status);
+  byId('agent-message').hidden = !current?.response;
+  byId('review-changes').hidden = !git?.changes;
   const attempted = current?.attempts || [];
   if (byId('attempts').dataset.signature !== JSON.stringify(attempted)) {
     byId('attempts').dataset.signature = JSON.stringify(attempted);
@@ -447,10 +523,26 @@ function render() {
   }
   const model = providerModel(config, selected.id);
   const selectedReady = accountReady(selected, config);
+  const chooser = byId('quick-agent');
+  const options = state.providers.filter(provider => config.enabled.includes(provider.id) || provider.id === config.selected);
+  const choices = JSON.stringify(options.map(provider => [provider.id, provider.name, provider.available]));
+  if (chooser.dataset.signature !== choices) {
+    chooser.dataset.signature = choices;
+    chooser.replaceChildren(...options.map(provider => {
+      const option = element('option', provider.name);
+      option.value = provider.id;
+      option.disabled = !provider.available;
+      return option;
+    }));
+  }
+  chooser.value = config.selected;
+  chooser.disabled = busy || pending;
+  text('quick-model', model || 'Default model');
+  byId('quick-model').disabled = busy || pending || !selected.available;
   text('target', !selectedReady ? 'Set up the selected account in Providers & routing' : config.enabled.includes(selected.id) && selected.available ? `With ${providerLabel(selected.id, selected.firstAccount ?? config.accounts?.[selected.id])}${model ? ` · ${model}` : ' · Provider default'}` : 'Enable and select an agent');
   byId('run').disabled = busy || pending || !config.enabled.includes(selected.id) || !selected.available || !selectedReady;
   byId('stop').hidden = !running;
-  byId('task').readOnly = running || submitting;
+  if (taskInput.readOnly !== submitting) taskInput.readOnly = submitting;
   text('git', git ? (git.changes ? git.changes + (git.clipped ? '\n[Excerpt clipped]' : '') : 'No working-tree changes.') : '');
   byId('git').hidden = !git;
   text('git-count', git ? (git.clipped ? 'Excerpt' : git.changes ? String(git.changes.split('\n').length) : 'Clean') : '—');
@@ -460,11 +552,20 @@ function render() {
   text('git-notice', gitNotice);
   byId('git-notice').hidden = !gitNotice;
   text('memory-count', `${memory.archived} archived`);
+  text('memory-session-count', String((memory.sessionTurns || 0) + Number(Boolean(current))));
+  text('memory-active-count', String(memory.active));
+  text('memory-archive-count', String(memory.archived));
+  text('context-summary', `Memory · ${memory.active} active`);
+  const route = config.order.slice(config.order.indexOf(config.selected)).filter(id => config.enabled.includes(id) && state.providers.some(provider => provider.id === id && provider.available));
+  const routeLabel = (config.fallback ? route : route.slice(0, 1)).map(agentName).join(' → ');
+  text('routing-preview', routeLabel || 'Enable an installed agent to set the route.');
+  text('route-summary', config.fallback ? `Handoff on limits${routeLabel ? ` · ${routeLabel}` : ''}` : 'Manual handoff');
   text('memory-status', memory.error ? `Compaction paused. ${memory.error}` : `${memory.active} recent · ${memory.archived} archived`);
   text('fallback-status', config.fallback ? 'Automatic fallback enabled' : 'Manual handoff');
   renderQueue();
   renderTabs();
   renderRun();
+  if (follow) timeline.scrollTop = timeline.scrollHeight;
   updateSave();
   updateFileSave();
 }
@@ -478,7 +579,8 @@ async function refresh() {
   state = next;
   selectedSession = state.session;
   if (displayedSession !== state.session) {
-    byId('task').value = drafts.get(state.session) ?? state.current?.task ?? '';
+    byId('task').value = drafts.get(state.session) ?? '';
+    resizeTaskInput();
     displayedSession = state.session;
   }
   const now = `${state.session}/${state.current?.status}/${state.current?.agent}/${JSON.stringify(state.current?.attempts)}`;
@@ -656,9 +758,10 @@ const submitRun = (agent, task) => {
     render();
     try {
       await request('/api/run', 'POST', { agent, task, session });
-      drafts.set(session, task);
-      byId('task').value = task;
-      openView('workspace');
+      drafts.set(session, '');
+      byId('task').value = '';
+      resizeTaskInput();
+      if (activeView !== 'files') openView('workspace');
     } finally { submittingSession = undefined; }
   });
 };
@@ -712,8 +815,13 @@ async function loadNote() {
 }
 
 byId('fallback').onchange = () => saveSettings({ fallback: byId('fallback').checked });
+byId('quick-agent').onchange = () => saveSettings({ selected: byId('quick-agent').value });
+byId('quick-model').onclick = () => openModels(state.providers.find(provider => provider.id === state.config.selected));
 byId('task-form').onsubmit = (event) => { event.preventDefault(); void submitRun(state.config.selected, byId('task').value); };
-byId('task').oninput = () => { if (displayedSession) drafts.set(displayedSession, byId('task').value); };
+byId('task').oninput = () => {
+  if (displayedSession) drafts.set(displayedSession, taskInput.value);
+  resizeTaskInput();
+};
 byId('stop').onclick = () => transact(() => request('/api/stop', 'POST', {}));
 byId('note-text').oninput = () => { text('note-status', dirty() ? 'Unsaved changes' : 'Loaded'); updateSave(); };
 byId('note').onchange = () => {
@@ -758,14 +866,154 @@ function closeMenus(restoreFocus = false) {
   }
 }
 
+let historyOffset = 0;
+let historyRequest = 0;
+let historySearch = '';
+async function loadHistory(reset = true) {
+  const generation = ++historyRequest;
+  const session = byId('history-session').value;
+  if (!session) return;
+  if (reset) { historyOffset = 0; historySearch = byId('history-query').value.trim(); byId('history-results').replaceChildren(); }
+  byId('history-more').disabled = true;
+  text('history-status', 'Loading messages…');
+  try {
+    const query = encodeURIComponent(historySearch);
+    const result = await request(`/api/sessions/history?session=${encodeURIComponent(session)}&q=${query}&offset=${historyOffset}`);
+    if (generation !== historyRequest) return;
+    for (const run of result.turns) {
+      const item = element('article', '', 'history-result');
+      const prompt = element('div', '', 'message user-message');
+      prompt.append(element('h2', 'You'), element('p', run.task));
+      const answer = element('div', '', 'message agent-message');
+      answer.append(element('h2', `${agentName(run.agent)} · ${labels[run.status] || run.status}`));
+      if (run.response) answer.append(element('pre', run.response, 'response'));
+      if (run.detail) answer.append(element('p', run.detail, 'detail'));
+      item.append(prompt, answer);
+      byId('history-results').append(item);
+    }
+    historyOffset += result.turns.length;
+    text('history-status', historyOffset ? `${historyOffset} matching turns` : 'No matching turns.');
+    byId('history-more').hidden = !result.more;
+  } catch (error) { if (generation === historyRequest) text('history-status', error.message); }
+  finally { if (generation === historyRequest) byId('history-more').disabled = false; }
+}
+
+async function openHistory() {
+  try {
+    const sessions = await request('/api/sessions/catalog');
+    const chooser = byId('history-session');
+    chooser.replaceChildren(...sessions.map(session => {
+      const option = element('option', `${session.title}${session.closed ? ' (closed)' : ''}`);
+      option.value = String(session.id);
+      return option;
+    }));
+    chooser.value = String(state.session);
+    await loadHistory();
+  } catch (error) { text('history-status', error.message); }
+}
+byId('history-form').onsubmit = event => { event.preventDefault(); void loadHistory(); };
+byId('history-session').onchange = () => void loadHistory();
+byId('history-more').onclick = () => void loadHistory(false);
+byId('history-open').onclick = () => transact(async () => {
+  const session = byId('history-session').value;
+  const reopened = await request(`/api/sessions/reopen?session=${encodeURIComponent(session)}`, 'POST');
+  selectedSession = reopened.id;
+  openView('workspace');
+});
+
+let skillCatalog = [];
+let editedSkill;
+function editSkill(skill) {
+  editedSkill = skill;
+  byId('skill-form').hidden = false;
+  byId('skill-name').value = skill?.name || '';
+  byId('skill-name').readOnly = Boolean(skill);
+  byId('skill-scope').value = skill?.scope || 'project';
+  byId('skill-scope').disabled = Boolean(skill);
+  byId('skill-content').value = skill?.content || '';
+  byId('skill-enabled').checked = skill?.enabled ?? true;
+  byId('skill-always').checked = skill?.always ?? false;
+  byId('skill-name').focus();
+}
+
+async function loadSkills() {
+  text('skills-status', 'Loading skills…');
+  try {
+    skillCatalog = await request('/api/skills');
+    const list = byId('skills-list');
+    list.replaceChildren();
+    for (const [scope, title] of [['global', 'Global skills'], ['project', 'Project skills']]) {
+      const section = element('section', '', 'skill-group');
+      section.append(element('h2', title));
+      const entries = skillCatalog.filter(skill => skill.scope === scope);
+      if (!entries.length) section.append(element('p', 'No skills in this scope.', 'helper'));
+      for (const skill of entries) {
+        const row = element('div', '', 'skill-row');
+        const label = element('div');
+        label.append(element('strong', skill.name), element('p', skill.enabled ? (skill.always ? 'Always included' : 'Relevant tasks and /'+skill.name) : 'Disabled', 'helper'));
+        const controls = element('div', '', 'field-row');
+        controls.append(button(skill.enabled ? 'Disable' : 'Enable', `${skill.enabled ? 'Disable' : 'Enable'} ${skill.name}`, async () => {
+          try { await request('/api/skills', 'PUT', {...skill, enabled: !skill.enabled}); await loadSkills(); }
+          catch (error) { text('skills-status', error.message); }
+        }), button('Edit', `Edit ${skill.name}`, () => editSkill(skill)), button('Remove', `Remove ${skill.name}`, async () => {
+          if (!window.confirm(`Remove ${skill.name} from ${scope} skills?`)) return;
+          try { await request('/api/skills', 'DELETE', {scope, name: skill.name}); byId('skill-form').hidden = true; await loadSkills(); }
+          catch (error) { text('skills-status', error.message); }
+        }));
+        row.append(label, controls);
+        section.append(row);
+      }
+      list.append(section);
+    }
+    text('skills-status', `${skillCatalog.length} saved skills`);
+  } catch (error) { text('skills-status', error.message); }
+}
+
+byId('skill-new').onclick = () => editSkill();
+byId('skill-cancel').onclick = () => { byId('skill-form').hidden = true; };
+byId('skill-import').onchange = async event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  if (file.size > 32768) { text('skills-status', 'Select a Markdown skill under 32 KiB.'); return; }
+  try {
+    const content = await file.text();
+    editSkill();
+    const name = content.match(/^name:\s*([a-z0-9-]+)\s*$/m)?.[1];
+    byId('skill-name').value = name || (file.name.toLowerCase() === 'skill.md' ? '' : file.name.toLowerCase().replace(/\.md$/, '').replace(/[^a-z0-9-]+/g, '-').slice(0,64));
+    byId('skill-content').value = content;
+    text('skills-status', 'Review the imported instructions and save the skill.');
+  } catch (error) { text('skills-status', error.message); }
+};
+byId('skill-form').onsubmit = async event => {
+  event.preventDefault();
+  const skill = {scope:byId('skill-scope').value,name:byId('skill-name').value.trim(),content:byId('skill-content').value,enabled:byId('skill-enabled').checked,always:byId('skill-always').checked};
+  if (!editedSkill && skillCatalog.some(entry => entry.name === skill.name && entry.scope === skill.scope) && !window.confirm(`Replace the existing ${skill.name} skill?`)) return;
+  byId('skill-save').disabled = true;
+  try { await request('/api/skills', 'PUT', skill); byId('skill-form').hidden = true; await loadSkills(); }
+  catch (error) { text('skills-status', error.message); }
+  finally { byId('skill-save').disabled = false; }
+};
+
 function openView(name, focus = false) {
+  const wasConversationVisible = ['workspace', 'files'].includes(activeView) && !byId('main').hidden &&
+    !byId('workspace-panel').hidden && document.querySelector('.editor').dataset.layout;
   activeView = name;
-  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== name;
-  for (const control of document.querySelectorAll('[data-view]')) {
+  document.querySelector('.editor').dataset.layout = name;
+  for (const panel of document.querySelectorAll('[data-panel]')) {
+    panel.hidden = panel.dataset.panel !== name && !(name === 'files' && panel.dataset.panel === 'workspace');
+  }
+  for (const control of document.querySelectorAll('button[data-view]')) {
     if (control.dataset.view === name) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
-  byId('more-menu').toggleAttribute('data-active', ['agents', 'memory'].includes(name));
+  byId('more-menu').toggleAttribute('data-active', ['agents', 'memory', 'history', 'skills'].includes(name));
+  if (name === 'history') void openHistory();
+  if (name === 'skills') void loadSkills();
+  if (!wasConversationVisible && ['workspace', 'files'].includes(name)) {
+    const timeline = byId('workspace-panel').querySelector('.timeline');
+    timeline.scrollTop = timeline.scrollHeight;
+  }
   if (focus) {
     const heading = document.querySelector(`[data-panel="${name}"] h1`);
     heading.tabIndex = -1;
@@ -1109,12 +1357,15 @@ const commands = [
   ['stop', 'Stop active agent', ''],
   ['files', 'Show project files', ''],
   ['memory', 'Show project memory', ''],
+  ['history', 'Search chat history', ''],
+  ['skills', 'Manage skills', ''],
   ['git', 'Show source control', ''],
   ['agents', 'Show provider settings', ''],
   ['save', 'Save current file', 'Ctrl+S'],
 ];
 
 function command(name) {
+  if (welcomeScreen && !['open', 'open-file'].includes(name)) return;
   closeMenus();
   const dialog = byId('palette');
   if (name !== 'palette' && dialog.open) dialog.close();
@@ -1175,7 +1426,7 @@ function renderPalette() {
 
 for (const element of document.querySelectorAll('[data-native]')) element.hidden = !desktop;
 document.addEventListener('click', (event) => {
-  const action = event.target.closest('[data-view], [data-command]');
+  const action = event.target.closest('button[data-view], [data-command]');
   if (action?.dataset.view) { closeMenus(); openView(action.dataset.view, true); }
   if (action?.dataset.command) command(action.dataset.command);
   if (!event.target.closest('.menu')) closeMenus();
@@ -1240,6 +1491,13 @@ byId('palette-results').onkeydown = (event) => {
 };
 
 try {
+  if (welcomeScreen) {
+    byId('welcome').hidden = false;
+    byId('menus').hidden = true;
+    byId('project-command').hidden = true;
+    byId('connection').hidden = true;
+    document.querySelector('.statusbar').hidden = true;
+  } else {
   await refresh();
   byId('main').hidden = false;
   openView('workspace');
@@ -1260,6 +1518,7 @@ try {
     catch { text('connection', 'Reconnecting…'); }
     finally { runningPoll = false; }
   }, 1100);
+  }
 } catch (error) {
   text('connection', 'Disconnected');
   showError(error.message);

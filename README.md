@@ -1,4 +1,8 @@
-# Relay Desktop for Windows
+# Relay
+
+**Switch agents. Keep your context.**
+
+Relay is a local-first Windows development workspace for Codex, Claude Code, Antigravity and Ollama. Its Rust core keeps project memory, session history and selected skills available across agent switches.
 
 Relay opens folders and text files in a desktop workbench. The Rust application owns provider runs and project memory. Tauri 2 hosts the workbench in a native Windows window using Microsoft Edge WebView2.
 
@@ -35,7 +39,9 @@ Right-click a file or folder for its Explorer actions. Right-click blank space o
 
 Each open folder has its own project ledger under `.relay/`. Open **Project memory → IDE global memory** to save preferences shared by all Relay projects on this Windows account. The note is stored in `%LOCALAPPDATA%\Relay\Memory\GLOBAL.md`. Relay includes a limited, redacted excerpt in provider prompts. Save project-specific details in that project’s ledger.
 
-Each tab keeps its own saved runs and earlier turns. You can draft or review tasks in another tab while an agent works. Relay runs one agent at a time in this workbench. Sent prompts, responses, and activity are saved in the project database. Unsent drafts stay in the open window. The most recent project task from an earlier Relay release is imported into the first session.
+Each tab keeps its own saved runs and earlier turns. You can draft or review tasks in another tab while an agent works. Relay runs one agent at a time in this workbench. Open **Chat History** in the sidebar menu to search and page through saved prompts and responses for any session, including closed tabs. The recent conversation shows a bounded set of turns, while the history table retains completed turns. A session-scoped SQLite full-text index ranks earlier task and response matches for context retrieval. Existing histories are indexed on upgrade without discarding turns. The Memory screen shows session and checkpoint counts, and the composer displays the configured handoff route. Unsent drafts stay in the open window. Upgrading imports the turns still retained by older versions.
+
+Open **Skills** from the sidebar menu to import a `SKILL.md` file or create Markdown instructions. Choose **This project** or **All projects**, then enable the skill. Enabled skills are selected by task relevance, explicit `/skill-name` invocation, or the **Include on every task** option. Project skills with the same name take precedence over global skills. Relay passes bounded, redacted instruction excerpts to all supported provider adapters. Imports include the Markdown file itself. If a skill relies on supporting files or scripts, make those available separately in the project and reference them explicitly when needed.
 
 Use **Set model** in a provider's row to pass a model ID or alias accepted by that CLI. **Use default** clears an override for a cloud provider. Ollama requires an installed local model name. Each fallback uses the model set in its own provider row.
 
@@ -79,3 +85,9 @@ The Cargo build produces `target/release/relay-desktop.exe`. The portable archiv
 The portable release includes Tauri's Rust configuration and the frontend files. Tauri manages the window, and rfd opens the native folder picker. Axum and Tokio continue to run the local project API and agent processes. The packaged runtime uses a free loopback port for the workspace UI. For local API diagnostics, use `relay.exe --headless <project folder> [port]` with redirected command output.
 
 The in-window navigation policy restricts the workbench to its assigned loopback origin. The native project picker is opened by one same-origin navigation action. Project content flows through Relay's existing authenticated API.
+
+## Contributing and privacy
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and verification. See [SECURITY.md](SECURITY.md) for local data, credentials and reporting security issues. Relay is licensed under the [MIT License](LICENSE).
+
+The desktop build currently targets Windows. Provider CLI availability, authentication, model choices and rate-limit handling depend on the installed tools. Automatic handoff follows the enabled account and agent route after recognized quota failures; ordinary execution errors stop the run for review. An interrupted task can be restored to the composer before the user sends it again. Existing work remains in the selected folder.

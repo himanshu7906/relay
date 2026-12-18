@@ -7,6 +7,7 @@ mod memory;
 mod models;
 mod providers;
 mod sessions;
+mod skills;
 
 use axum::{
     Json, Router,
@@ -269,6 +270,7 @@ struct App {
     global_dir: Option<PathBuf>,
     accounts_dir: Option<PathBuf>,
     session_store: SessionStore,
+    skills: skills::Skills,
     runtime: Mutex<Runtime>,
     display_git: Mutex<GitDisplay>,
 }
@@ -365,6 +367,78 @@ struct SessionQuery {
     session: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct ChatQuery {
+    session: i64,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: i64,
+}
+
+async fn session_catalog(State(app): State<Shared>) -> ApiJson {
+    Ok(Json(json!(
+        app.session_store.summaries().await.map_err(internal)?
+    )))
+}
+
+async fn chat_history(State(app): State<Shared>, Query(query): Query<ChatQuery>) -> ApiJson {
+    if query.q.len() > 250 || query.offset < 0 || query.session < 1 {
+        return Err(error(StatusCode::BAD_REQUEST, "Invalid history request."));
+    }
+    let mut turns = app
+        .session_store
+        .history(query.session, &query.q, query.offset)
+        .await
+        .map_err(internal)?;
+    let mut bytes = 0;
+    let mut count = 0;
+    for turn in turns.iter().take(10) {
+        bytes += turn.task.len() + turn.response.len() + turn.detail.len();
+        if count > 0 && bytes > 2_000_000 {
+            break;
+        }
+        count += 1;
+    }
+    let more = turns.len() > count;
+    turns.truncate(count);
+    Ok(Json(json!({"turns":turns,"more":more})))
+}
+
+async fn list_skills(State(app): State<Shared>) -> ApiJson {
+    Ok(Json(json!(app.skills.list().await.map_err(internal)?)))
+}
+
+async fn save_skill(State(app): State<Shared>, Json(skill): Json<skills::Skill>) -> ApiJson {
+    let runtime = app.runtime.lock().await;
+    if runtime.cancel.is_some() {
+        return Err(conflict());
+    }
+    app.skills
+        .save(&skill)
+        .await
+        .map_err(|detail| error(StatusCode::BAD_REQUEST, detail))?;
+    Ok(Json(json!({"saved":true})))
+}
+
+#[derive(Deserialize)]
+struct SkillKey {
+    scope: String,
+    name: String,
+}
+
+async fn remove_skill(State(app): State<Shared>, Json(key): Json<SkillKey>) -> ApiJson {
+    let runtime = app.runtime.lock().await;
+    if runtime.cancel.is_some() {
+        return Err(conflict());
+    }
+    app.skills
+        .remove(&key.scope, &key.name)
+        .await
+        .map_err(|detail| error(StatusCode::BAD_REQUEST, detail))?;
+    Ok(Json(json!({"removed":true})))
+}
+
 async fn displayed_git(app: &Shared) -> (Option<GitView>, Option<String>) {
     let Some(binary) = app.git.clone() else {
         return (None, None);
@@ -414,14 +488,30 @@ async fn state(State(app): State<Shared>, Query(query): Query<SessionQuery>) -> 
         .find(|session| session.id == id)
         .or_else(|| runtime.sessions.first())
         .ok_or_else(|| internal("No sessions are open.".into()))?;
+    memory["sessionTurns"] = json!(
+        app.session_store
+            .context_counts(session.id)
+            .await
+            .map_err(internal)?
+    );
     let tabs = runtime
         .sessions
         .iter()
         .map(Session::summary)
         .collect::<Vec<_>>();
+    let current = session.run.as_ref().map(|run| {
+        let mut visible = run.clone();
+        if visible.response.len() > 32000 {
+            visible.response = format!(
+                "{}\n\n[Full response available in Chat history]",
+                clip(&visible.response, 32000)
+            );
+        }
+        visible
+    });
     Ok(Json(
         json!({"project":app.root.file_name().unwrap_or_default().to_string_lossy(), "root":app.root,
-        "config":runtime.config, "current":session.run, "session":session.id, "sessions":tabs,
+        "config":runtime.config, "current":current, "session":session.id, "sessions":tabs,
         "turns":session.turns, "activity":session.activity, "started":session.started, "finished":session.finished,
         "activeSession":runtime.active_session,"busy":runtime.cancel.is_some(), "providers":providers,"signIn":sign_in,"memory":memory,"git":git,"gitNotice":git_notice,"gitEnabled":app.git.is_some()}),
     ))
@@ -475,20 +565,27 @@ async fn close_session(State(app): State<Shared>, RoutePath(id): RoutePath<i64>)
     Ok(Json(json!({"id":runtime.selected_session})))
 }
 
-async fn reopen_session(State(app): State<Shared>) -> ApiJson {
+async fn reopen_session(State(app): State<Shared>, Query(query): Query<SessionQuery>) -> ApiJson {
     let mut runtime = app.runtime.lock().await;
+    if let Some(id) = query.session
+        && runtime.sessions.iter().any(|session| session.id == id)
+    {
+        runtime.selected_session = id;
+        return Ok(Json(json!({"id":id})));
+    }
     if runtime.sessions.len() >= MAX_OPEN {
         return Err(error(
             StatusCode::CONFLICT,
             "Close a tab before reopening another session.",
         ));
     }
-    let session = app
-        .session_store
-        .reopen()
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, "There are no closed session tabs."))?;
+    let session = if let Some(id) = query.session {
+        app.session_store.reopen_id(id).await
+    } else {
+        app.session_store.reopen().await
+    }
+    .map_err(internal)?
+    .ok_or_else(|| error(StatusCode::NOT_FOUND, "There are no closed session tabs."))?;
     let id = session.id;
     runtime.sessions.push(session);
     runtime.selected_session = id;
@@ -1248,6 +1345,7 @@ async fn start(
             "Enable an available provider first.",
         ));
     }
+    let selected_skills = app.skills.context(task).await.map_err(internal)?;
     let mut provider_order = vec![request.agent.clone()];
     if config.fallback {
         provider_order.extend(
@@ -1292,9 +1390,11 @@ async fn start(
         .iter_mut()
         .find(|session| session.id == id)
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "This session is already closed."))?;
-    let mut session = previous.clone();
-    session.begin(run.clone());
-    app.session_store.save(&session).await.map_err(internal)?;
+    let session = app
+        .session_store
+        .begin(previous, run.clone())
+        .await
+        .map_err(internal)?;
     if let Err(detail) = persist(&app, &run) {
         eprintln!("Could not update the legacy last-task record: {detail}");
     }
@@ -1304,7 +1404,16 @@ async fn start(
     runtime.active_session = Some(id);
     runtime.cancel = Some(sender);
     drop(runtime);
-    tokio::spawn(run_queue(app, id, run, queue, config, turns, receiver));
+    tokio::spawn(run_queue(
+        app,
+        id,
+        run,
+        queue,
+        config,
+        turns,
+        selected_skills,
+        receiver,
+    ));
     Ok((StatusCode::ACCEPTED, Json(json!({"accepted":true}))))
 }
 
@@ -1366,6 +1475,7 @@ async fn run_queue(
     queue: Vec<RunTarget>,
     config: Settings,
     turns: Vec<Run>,
+    selected_skills: String,
     mut cancel: watch::Receiver<bool>,
 ) {
     for (position, target) in queue.into_iter().enumerate() {
@@ -1388,6 +1498,11 @@ async fn run_queue(
             .find(|session| session.id == id)
         {
             session.run = Some(run.clone());
+            if let Err(detail) = app.session_store.save(session).await {
+                run.status = "failed".into();
+                run.detail = format!("Could not persist the next attempt: {detail}");
+                break;
+            }
         }
         let phase = if position == 0 {
             "Reading project context"
@@ -1422,7 +1537,8 @@ async fn run_queue(
                     String::new()
                 }
             };
-            let prompt = app.store.brief(&run, &git, &turns, &global).await?;
+            let recalled = app.session_store.recall(id, &run.task).await?;
+            let prompt = app.store.brief(&run, &git, &turns, &global, &recalled, &selected_skills).await?;
             let account = if run.account.is_empty() { None } else {
                 Some(accounts::resolve(app.accounts_dir.as_deref(), &run.agent, &run.account)
                     .ok_or("The selected account profile is unavailable. Select a configured profile.")?)
@@ -1457,7 +1573,7 @@ async fn run_queue(
             Ok(Outcome::Answer(text)) => {
                 let (answer, captured) = split_checkpoint(&text);
                 run.status = "answered".into();
-                run.response = clip(answer, 32000).into();
+                run.response = answer.to_owned();
                 run.detail = if captured.is_some() {
                     String::new()
                 } else {
@@ -1589,6 +1705,8 @@ async fn workspace(
         Some(serde_json::from_str(&last.value).map_err(|err| err.to_string())?)
     };
     let (session_store, sessions) = SessionStore::open(store.session_pool(), current).await?;
+    let skill_dir = global_dir().and_then(|path| path.parent().map(|parent| parent.join("Skills")));
+    let skills = skills::Skills::open(store.session_pool(), skill_dir.as_deref()).await?;
     let selected_session = sessions
         .last()
         .ok_or("Could not open the first session.")?
@@ -1607,6 +1725,7 @@ async fn workspace(
         accounts_dir: global_dir()
             .and_then(|path| path.parent().map(|parent| parent.join("Profiles"))),
         session_store,
+        skills,
         display_git: Mutex::new(GitDisplay::new()),
         paths: RwLock::new(providers::discover()),
         sign_in: Mutex::new(None),
@@ -1658,6 +1777,12 @@ async fn workspace(
         .route("/api/providers/{agent}/models", get(model_catalog))
         .route("/api/profiles/sign-in", post(sign_in_account))
         .route("/api/sessions", post(new_session))
+        .route("/api/sessions/history", get(chat_history))
+        .route("/api/sessions/catalog", get(session_catalog))
+        .route(
+            "/api/skills",
+            get(list_skills).put(save_skill).delete(remove_skill),
+        )
         .route("/api/sessions/reopen", post(reopen_session))
         .route("/api/sessions/{id}", axum::routing::delete(close_session))
         .route("/api/run", post(start))

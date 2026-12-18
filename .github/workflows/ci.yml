@@ -1,0 +1,30 @@
+name: Windows verification
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo +stable fmt --all -- --check
+      - run: node --check ui/app.js
+      - run: cargo +stable test --locked --release
+      - run: cargo +stable build --locked --release
+      - name: Package executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/release/relay-desktop.exe dist/relay.exe
+          Copy-Item README.md,LICENSE,CHANGELOG.md dist/
+          Compress-Archive -Path dist/* -DestinationPath Relay-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Relay-Windows
+          path: Relay-Windows.zip

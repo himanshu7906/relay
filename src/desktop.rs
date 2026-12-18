@@ -252,7 +252,19 @@ async fn close_project(desktop: &Desktop, window: &WebviewWindow) -> Result<(), 
 }
 
 pub fn run(runtime: Runtime, supplied: Option<PathBuf>, port: u16) -> Result<(), String> {
-    let mut next = supplied;
+    let welcome = supplied.is_none();
+    let default_root = if welcome {
+        let root = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir)
+            .join("Relay")
+            .join("WelcomeWorkspace");
+        std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+        Some(root)
+    } else {
+        None
+    };
+    let mut next = supplied.or(default_root);
     let start = env::current_dir().ok();
     let initial = loop {
         let Some(root) = next
@@ -274,8 +286,15 @@ pub fn run(runtime: Runtime, supplied: Option<PathBuf>, port: u16) -> Result<(),
             }
         }
     };
-    let url = initial.url.clone();
-    let title = initial.title();
+    let mut url = initial.url.clone();
+    if welcome {
+        url.query_pairs_mut().append_pair("welcome", "1");
+    }
+    let title = if welcome {
+        "Relay".to_owned()
+    } else {
+        initial.title()
+    };
     let desktop = Arc::new(Desktop {
         runtime: runtime.handle().clone(),
         origin: Mutex::new(initial.app.origin.clone()),

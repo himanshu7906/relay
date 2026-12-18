@@ -1,8 +1,11 @@
 [package]
 name = "relay"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 publish = false
+description = "Local-first multi-agent development workspace"
+repository = "https://github.com/himanshu7906/relay"
+license = "MIT"
 
 [[bin]]
 name = "relay-desktop"

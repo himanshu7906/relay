@@ -296,6 +296,12 @@ fn quota(value: &str) -> bool {
         "hit your limit",
         "hit your usage limit",
         "hit your plan limit",
+        "you've hit your limit",
+        "you've reached your usage limit",
+        "you have reached your usage limit",
+        "rate_limit_exceeded",
+        "quota_exceeded",
+        "too many requests",
         "http 429",
         "api error: 429",
         "status code 429",
@@ -331,19 +337,22 @@ fn interpret(agent: &str, output: Output) -> Outcome {
         let mut answer = None;
         let mut failed = None;
         let mut completed = false;
+        let mut limit_failure = None;
         for event in events() {
             match event["type"].as_str() {
                 Some("item.completed") if event["item"]["type"] == "agent_message" => {
                     answer = event["item"]["text"].as_str().map(str::to_owned);
                 }
                 Some("turn.failed" | "error") => {
-                    failed = Some(
-                        event["error"]["message"]
-                            .as_str()
-                            .or(event["message"].as_str())
-                            .unwrap_or("")
-                            .to_owned(),
-                    );
+                    let detail = event["error"]["message"]
+                        .as_str()
+                        .or(event["message"].as_str())
+                        .unwrap_or("");
+                    let code = event["error"]["code"].as_str().unwrap_or("");
+                    if quota(detail) || quota(code) {
+                        limit_failure = Some(format!("{code} {detail}"));
+                    }
+                    failed = Some(detail.to_owned());
                 }
                 Some("turn.completed") => completed = true,
                 _ => {}
@@ -356,7 +365,7 @@ fn interpret(agent: &str, output: Output) -> Outcome {
         {
             return Outcome::Answer(text);
         }
-        return failure(failed.as_deref(), &output);
+        return failure(limit_failure.as_deref().or(failed.as_deref()), &output);
     }
     let envelope = if agent == "antigravity" {
         events()
@@ -503,6 +512,14 @@ pub async fn execute(
             if account.is_some() {
                 args.splice(0..0, ["-c", "cli_auth_credentials_store=\"file\""]);
             }
+            // Relay explicitly opens and restricts work to the selected project folder.
+            // Permit ordinary folders while retaining Codex's workspace-write sandbox.
+            if !cwd
+                .ancestors()
+                .any(|directory| directory.join(".git").exists())
+            {
+                args.push("--skip-git-repo-check");
+            }
             args.push("-");
         }
         Ok(interpret(
@@ -539,6 +556,17 @@ mod tests {
             error: String::new(),
         };
         assert!(matches!(interpret("codex", error), Outcome::Limit(_)));
+        let multiple = Output {
+            success: false,
+            code: Some(1),
+            error: String::new(),
+            out: format!(
+                "{}\n{}",
+                json!({"type":"error","error":{"code":"usage_limit_reached","message":"Try later"}}),
+                json!({"type":"turn.failed","error":{"message":"Request failed"}})
+            ),
+        };
+        assert!(matches!(interpret("codex", multiple), Outcome::Limit(_)));
         let answer = Output {
             success: true,
             code: Some(0),
